@@ -40,6 +40,54 @@ Commands:
 uiauto.dev
 ```
 
+## Remote iOS via WebDriverAgent
+
+`uiautodev` can inspect an iOS device through a remote WebDriverAgent (WDA)
+HTTP endpoint, without connecting the device to this computer over USB.
+
+### Requirements
+
+- WebDriverAgent is running on the iOS device.
+- The computer can reach the device's WDA address, for example
+  `http://10.209.28.186:8100`.
+- Start `uiautodev` on its default port, `20242`. The hosted inspector currently
+  uses this port when detecting the local client.
+
+```bash
+uiauto.dev server --port 20242
+```
+
+Open <http://127.0.0.1:20242>, select **🌐 远程 WDA**, enter the WDA address
+and an optional alias, then click **探测并保存**. A successful probe adds a
+device card with its model and iOS version. Click **检查控件** to open the normal
+iOS inspector.
+
+Remote device configurations are persisted in:
+
+```text
+~/.uiautodev/remote_devices.json
+```
+
+You can verify connectivity through the API before using the web interface:
+
+```bash
+curl -X POST http://127.0.0.1:20242/api/ios/remote/probe \
+  -H 'Content-Type: application/json' \
+  -d '{"url":"http://10.209.28.186:8100"}'
+```
+
+A successful response resembles:
+
+```json
+{
+  "success": true,
+  "url": "http://10.209.28.186:8100",
+  "serial": "wda-10_209_28_186_8100",
+  "model": "iphone",
+  "version": "26.1"
+}
+```
+
 # Environment
 
 ```sh
