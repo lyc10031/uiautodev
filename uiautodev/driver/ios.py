@@ -7,28 +7,83 @@
 
 import json
 from functools import partial
-from typing import List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple, cast
 from xml.etree import ElementTree
 
+import requests
 import wdapy
 from PIL import Image
 
 from uiautodev.command_types import CurrentAppResponse
 from uiautodev.driver.base_driver import BaseDriver
+from uiautodev.driver.remote_storage import (
+    RemoteDeviceManager,
+    normalize_url,
+    url_to_serial,
+)
 from uiautodev.exceptions import IOSDriverException
 from uiautodev.model import Node, WindowSize
 from uiautodev.utils.usbmux import select_device
 
 
 class IOSDriver(BaseDriver):
-    def __init__(self, serial: str):
-        """ serial is the udid of the ios device """
-        super().__init__(serial)
+    def __init__(self, serial: Optional[str] = None, wda_url: Optional[str] = None):
+        """Initialize an iOS driver for a USB device or remote WDA endpoint."""
+        if wda_url is not None:
+            self.is_remote = True
+            self.wda_url = normalize_url(wda_url)
+            self.serial = serial or url_to_serial(self.wda_url)
+            self.device = None
+            self.wda = wdapy.AppiumClient(self.wda_url)
+            self._session = requests.Session()
+            return
+
+        if serial is not None and serial.startswith("wda-"):
+            remote_device = RemoteDeviceManager().get(serial)
+            if remote_device is None:
+                raise IOSDriverException(f"Remote device not found: {serial}")
+            self.is_remote = True
+            self.wda_url = normalize_url(remote_device.wda_url)
+            self.serial = remote_device.serial
+            self.device = None
+            self.wda = wdapy.AppiumClient(self.wda_url)
+            self._session = requests.Session()
+            return
+
+        if serial is None:
+            raise IOSDriverException("USB device serial is required")
+        self.is_remote = False
+        self.wda_url = None
         self.device = select_device(serial)
+        assert self.device is not None
+        self.serial = self.device.serial
         self.wda = wdapy.AppiumUSBClient(self.device.serial)
     
-    def _request(self, method: str, path: str, payload: Optional[dict] = None) -> bytes:
-        conn = self.device.make_http_connection(port=8100)
+    def _request(
+        self,
+        method: str,
+        path: str,
+        payload: Optional[dict] = None,
+        **kwargs,
+    ) -> bytes:
+        if self.is_remote:
+            timeout = kwargs.pop("timeout", 10.0)
+            response = self._session.request(
+                method,
+                f"{self.wda_url}{path}",
+                json=payload,
+                timeout=timeout,
+                **kwargs,
+            )
+            if response.status_code != 200:
+                raise IOSDriverException(
+                    f"Failed request to device, status: {response.status_code}"
+                )
+            return response.content
+
+        device = self.device
+        assert device is not None
+        conn = device.make_http_connection(port=8100)
         try:
             if payload is None:
                 conn.request(method, path)
@@ -40,7 +95,7 @@ class IOSDriver(BaseDriver):
             content = bytearray()
             while chunk := response.read(4096):
                 content.extend(chunk)
-            return content
+            return bytes(content)
         finally:
             conn.close()
     
@@ -51,7 +106,7 @@ class IOSDriver(BaseDriver):
     def _request_json_value(self, method: str, path: str) -> dict:
         return self._request_json(method, path)["value"]
     
-    def status(self):
+    def status(self) -> Dict:
         return self._request_json("GET", "/status")
     
     def screenshot(self, id: int = 0) -> Image.Image:
@@ -65,7 +120,8 @@ class IOSDriver(BaseDriver):
         t = self.wda.sourcetree()
         xml_data = t.value
         root = ElementTree.fromstring(xml_data)
-        return xml_data, parse_xml_element(root, WindowSize(width=1, height=1))
+        hierarchy = parse_xml_element(root, WindowSize(width=1, height=1))
+        return xml_data, cast(Node, hierarchy)
     
     def tap(self, x: int, y: int):
         self.wda.tap(x, y)
@@ -87,11 +143,13 @@ class IOSDriver(BaseDriver):
         self.wda.volume_down()
         
 
-def parse_xml_element(element, wsize: WindowSize, indexes: List[int]=[0]) -> Node:
+def parse_xml_element(element, wsize: WindowSize, indexes: Optional[List[int]]=None) -> Optional[Node]:
     """
     Recursively parse an XML element into a dictionary format.
     # <XCUIElementTypeApplication type="XCUIElementTypeApplication" name="设置" label="设置" enabled="true" visible="true" accessible="false" x="0" y="0" width="414" height="896" index="0">
     """
+    if indexes is None:
+        indexes = [0]
     if element.attrib.get("visible") == "false":
         return None
     if element.tag == "XCUIElementTypeApplication":
@@ -101,7 +159,8 @@ def parse_xml_element(element, wsize: WindowSize, indexes: List[int]=[0]) -> Nod
     width = int(element.attrib.get("width", 0))
     height = int(element.attrib.get("height", 0))
     bounds = (x / wsize.width, y / wsize.height, (x + width) / wsize.width, (y + height) / wsize.height)
-    bounds = list(map(partial(round, ndigits=4), bounds))
+    bounds = tuple(map(partial(round, ndigits=4), bounds))
+    bounds = cast(Tuple[float, float, float, float], bounds)
     name = element.attrib.get("type", "XCUIElementTypeUnknown")
     
     elem = Node(
@@ -116,5 +175,3 @@ def parse_xml_element(element, wsize: WindowSize, indexes: List[int]=[0]) -> Nod
         if child_elem:
             elem.children.append(child_elem)
     return elem
-
-    

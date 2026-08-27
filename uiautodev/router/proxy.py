@@ -15,6 +15,55 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 cache_dir = Path("./cache")
 base_url = 'https://uiauto.dev'
+_resolved_base_url: Optional[str] = None
+REMOTE_WDA_SCRIPT = '<script src="/static/remote_wda_tab.js?v=5"></script>'
+
+
+async def resolve_base_url() -> str:
+    """Resolve redirects once so asset paths use the final upstream origin."""
+    global _resolved_base_url
+    if _resolved_base_url is None:
+        async with httpx.AsyncClient(
+            timeout=httpx.Timeout(30.0), follow_redirects=True
+        ) as client:
+            response = await client.get(base_url)
+        final_url = response.url.copy_with(path="/", query=None, fragment=None)
+        _resolved_base_url = str(final_url).rstrip("/")
+    return _resolved_base_url
+
+
+async def inject_remote_wda_script(response: Response) -> Response:
+    """Inject the remote WDA extension into proxied HTML responses."""
+    content_type = response.headers.get("content-type", "").lower()
+    if "text/html" not in content_type:
+        return response
+
+    if hasattr(response, "body"):
+        body = response.body
+    else:
+        body = b"".join([chunk async for chunk in response.body_iterator])
+        if response.background is not None:
+            await response.background()
+
+    encoding = getattr(response, "charset", None) or "utf-8"
+    html = body.decode(encoding, errors="replace")
+    if REMOTE_WDA_SCRIPT not in html:
+        if "</body>" in html:
+            html = html.replace("</body>", f"{REMOTE_WDA_SCRIPT}</body>", 1)
+        else:
+            html = f"{html}{REMOTE_WDA_SCRIPT}"
+
+    headers = {
+        key: value
+        for key, value in response.headers.items()
+        if key.lower() not in {"content-length", "content-encoding"}
+    }
+    return Response(
+        content=html,
+        status_code=response.status_code,
+        headers=headers,
+        media_type="text/html",
+    )
 
 @router.get("/")
 @router.get("/android/{path:path}")
@@ -24,13 +73,13 @@ base_url = 'https://uiauto.dev'
 async def proxy_html(request: Request):
     cache = HTTPCache(cache_dir, base_url, key='homepage')
     response = await cache.proxy_request(request, update_cache=True)
-    return response
-    # update
+    return await inject_remote_wda_script(response)
 
 @router.get("/assets/{path:path}")
 @router.get('/favicon.ico')
 async def proxy_assets(request: Request, path: str = ""):
-    target_url = f"{base_url}{request.url.path}"
+    upstream_base_url = await resolve_base_url()
+    target_url = f"{upstream_base_url}{request.url.path}"
     cache = HTTPCache(cache_dir, target_url)
     return await cache.proxy_request(request)
 
@@ -165,7 +214,9 @@ def make_reverse_proxy(base_url: str, strip_prefix: str = ""):
 async def proxy_http(request: Request, target_url: str):
     logger.info(f"HTTP target_url: {target_url}")
 
-    async with httpx.AsyncClient(timeout=httpx.Timeout(30.0)) as client:
+    async with httpx.AsyncClient(
+        timeout=httpx.Timeout(30.0), follow_redirects=True
+    ) as client:
         body = await request.body() if request.method in {"POST", "PUT", "PATCH", "DELETE"} else None
         headers = {k: v for k, v in request.headers.items() if k.lower() not in {"host", "x-target-url"}}
         headers['accept-encoding'] = ''  # disable gzip

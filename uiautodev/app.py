@@ -16,6 +16,7 @@ import uvicorn
 from fastapi import FastAPI, File, Request, Response, UploadFile, WebSocket
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from starlette.websockets import WebSocketDisconnect
 
@@ -29,12 +30,16 @@ from uiautodev.router.android import router as android_device_router
 from uiautodev.router.device import make_router
 from uiautodev.router.proxy import make_reverse_proxy
 from uiautodev.router.proxy import router as proxy_router
+from uiautodev.router.remote_wda import remote_wda_router
 from uiautodev.router.xml import router as xml_router
 from uiautodev.utils.envutils import Environment
 
 logger = logging.getLogger(__name__)
 
 app = FastAPI()
+
+static_dir = Path(__file__).parent / "static"
+app.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
 
 app.add_middleware(
     CORSMiddleware,
@@ -50,6 +55,7 @@ if os.getenv("UIAUTODEV_USE_ADB_DRIVER") in ("1", "true", "True"):
 
 android_router = make_router(AndroidProvider(driver_class=android_default_driver))
 android_adb_router = make_router(AndroidProvider(driver_class=ADBAndroidDriver))
+app.include_router(remote_wda_router, prefix="/api/ios/remote", tags=["remote_wda"])
 ios_router = make_router(IOSProvider())
 harmony_router = make_router(HarmonyProvider())
 mock_router = make_router(MockProvider())

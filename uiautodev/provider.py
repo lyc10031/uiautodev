@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import abc
+import logging
 from functools import lru_cache
 from typing import Type
 
@@ -16,9 +17,13 @@ from uiautodev.driver.base_driver import BaseDriver
 from uiautodev.driver.harmony import HDC, HarmonyDriver
 from uiautodev.driver.ios import IOSDriver
 from uiautodev.driver.mock import MockDriver
-from uiautodev.exceptions import UiautoException
+from uiautodev.driver.remote_storage import RemoteDeviceManager, normalize_url
+from uiautodev.exceptions import IOSDriverException, UiautoException
 from uiautodev.model import DeviceInfo
 from uiautodev.utils.usbmux import MuxDevice, list_devices
+
+
+logger = logging.getLogger(__name__)
 
 
 class BaseProvider(abc.ABC):
@@ -68,12 +73,54 @@ class AndroidProvider(BaseProvider):
 
 
 class IOSProvider(BaseProvider):
+    def __init__(self):
+        self.remote_manager = RemoteDeviceManager()
+
     def list_devices(self) -> list[DeviceInfo]:
-        devs = list_devices()
-        return [DeviceInfo(serial=d.serial, model="unknown", name="unknown") for d in devs]
+        devices: list[DeviceInfo] = []
+        try:
+            devs = list_devices()
+        except Exception as error:
+            logger.warning("Failed to list USB iOS devices: %s", error, exc_info=True)
+        else:
+            devices.extend(
+                DeviceInfo(serial=d.serial, model="unknown", name="unknown")
+                for d in devs
+            )
+
+        try:
+            remote_devs = self.remote_manager.list_all()
+        except Exception as error:
+            logger.warning("Failed to list remote iOS devices: %s", error, exc_info=True)
+            remote_devs = []
+
+        for dev in remote_devs:
+            clean_url = normalize_url(dev.wda_url)
+            for prefix in ("http://", "https://"):
+                if clean_url.startswith(prefix):
+                    clean_url = clean_url[len(prefix):]
+                    break
+            name = f"{dev.alias} ({clean_url})" if dev.alias else f"Remote WDA ({clean_url})"
+            devices.append(DeviceInfo(
+                serial=dev.serial,
+                name=name,
+                model=dev.model or "iOS Remote Device",
+                product=dev.version or "WDA",
+                status="device",
+                enabled=True,
+            ))
+        return devices
+
+    def get_device_driver(self, serial: str) -> BaseDriver:
+        if serial.startswith("wda-"):
+            remote_info = self.remote_manager.get(serial)
+            if remote_info is None:
+                raise IOSDriverException(f"Remote device not found: {serial}")
+            return IOSDriver(serial=serial, wda_url=remote_info.wda_url)
+        return self._get_usb_driver(serial)
 
     @lru_cache
-    def get_device_driver(self, serial: str) -> BaseDriver:
+    def _get_usb_driver(self, serial: str) -> BaseDriver:
         return IOSDriver(serial)
 
 
