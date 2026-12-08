@@ -34,6 +34,7 @@ def test_local_ui_serves_bundled_index(monkeypatch):
     assert "<title>UIAuto.DEV</title>" in response.text
     assert 'src="/assets/index-b593d606.js"' in response.text
     assert '<script src="/static/remote_wda_tab.js?v=5"></script>' in response.text
+    assert '<script src="/static/local_ui_cleanup.js?v=1"></script>' in response.text
     proxy_request.assert_not_called()
 
 
@@ -84,6 +85,15 @@ def test_static_remote_wda_script_served():
     assert "remote-wda" in response.text
 
 
+def test_static_local_ui_cleanup_script_served():
+    response = client.get("/static/local_ui_cleanup.js")
+
+    assert response.status_code == 200
+    assert ".p-menubar-end" in response.text
+    assert "desktop.uiauto.dev" in response.text
+    assert "github.com/codeskyblue/uiautodev" in response.text
+
+
 def test_proxy_injects_remote_wda_script_before_body_end():
     upstream = Response(
         content="<html><body><main>Inspector</main></body></html>",
@@ -99,6 +109,7 @@ def test_proxy_injects_remote_wda_script_before_body_end():
 
     assert response.status_code == 200
     assert '<script src="/static/remote_wda_tab.js?v=5"></script></body>' in response.text
+    assert "local_ui_cleanup.js" not in response.text
     assert response.headers["x-upstream"] == "uiauto.dev"
 
 

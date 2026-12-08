@@ -17,6 +17,8 @@ cache_dir = Path("./cache")
 base_url = 'https://web.uiauto.dev'
 _resolved_base_url: Optional[str] = None
 REMOTE_WDA_SCRIPT = '<script src="/static/remote_wda_tab.js?v=5"></script>'
+LOCAL_UI_CLEANUP_SCRIPT = '<script src="/static/local_ui_cleanup.js?v=1"></script>'
+LOCAL_UI_SCRIPTS = REMOTE_WDA_SCRIPT + LOCAL_UI_CLEANUP_SCRIPT
 WEBUI_DIR = (Path(__file__).resolve().parent.parent / "webui").resolve()
 use_local_ui = True
 LOCAL_ASSET_MEDIA_TYPES = {
@@ -54,8 +56,7 @@ async def resolve_base_url() -> str:
     return _resolved_base_url
 
 
-async def inject_remote_wda_script(response: Response) -> Response:
-    """Inject the remote WDA extension into proxied HTML responses."""
+async def inject_script(response: Response, script: str) -> Response:
     content_type = response.headers.get("content-type", "").lower()
     if "text/html" not in content_type:
         return response
@@ -69,11 +70,11 @@ async def inject_remote_wda_script(response: Response) -> Response:
 
     encoding = getattr(response, "charset", None) or "utf-8"
     html = body.decode(encoding, errors="replace")
-    if REMOTE_WDA_SCRIPT not in html:
+    if script not in html:
         if "</body>" in html:
-            html = html.replace("</body>", f"{REMOTE_WDA_SCRIPT}</body>", 1)
+            html = html.replace("</body>", f"{script}</body>", 1)
         else:
-            html = f"{html}{REMOTE_WDA_SCRIPT}"
+            html = f"{html}{script}"
 
     headers = {
         key: value
@@ -87,6 +88,11 @@ async def inject_remote_wda_script(response: Response) -> Response:
         media_type="text/html",
     )
 
+
+async def inject_remote_wda_script(response: Response) -> Response:
+    """Inject the remote WDA extension into proxied HTML responses."""
+    return await inject_script(response, REMOTE_WDA_SCRIPT)
+
 @router.get("/")
 @router.get("/android/{path:path}")
 @router.get("/ios/{path:path}")
@@ -98,7 +104,7 @@ async def proxy_html(request: Request):
         if index_file.is_file():
             response = Response(content=index_file.read_bytes(), media_type="text/html")
             response.headers["Cache-Control"] = "no-store"
-            return await inject_remote_wda_script(response)
+            return await inject_script(response, LOCAL_UI_SCRIPTS)
 
     cache = HTTPCache(cache_dir, base_url, key='homepage')
     response = await cache.proxy_request(request, update_cache=True)
