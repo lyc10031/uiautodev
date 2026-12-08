@@ -7,8 +7,8 @@ from typing import Optional
 
 import httpx
 import websockets
-from fastapi import APIRouter, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import Response, StreamingResponse
+from fastapi import APIRouter, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse, Response, StreamingResponse
 from starlette.background import BackgroundTask
 
 logger = logging.getLogger(__name__)
@@ -17,6 +17,28 @@ cache_dir = Path("./cache")
 base_url = 'https://web.uiauto.dev'
 _resolved_base_url: Optional[str] = None
 REMOTE_WDA_SCRIPT = '<script src="/static/remote_wda_tab.js?v=5"></script>'
+WEBUI_DIR = (Path(__file__).resolve().parent.parent / "webui").resolve()
+use_local_ui = True
+LOCAL_ASSET_MEDIA_TYPES = {
+    ".css": "text/css",
+    ".eot": "application/vnd.ms-fontobject",
+    ".ico": "image/x-icon",
+    ".js": "text/javascript",
+    ".svg": "image/svg+xml",
+    ".ttf": "font/ttf",
+    ".webp": "image/webp",
+    ".woff": "font/woff",
+    ".woff2": "font/woff2",
+}
+
+
+def local_webui_file(path: str) -> Optional[Path]:
+    candidate = (WEBUI_DIR / path.lstrip("/")).resolve()
+    try:
+        candidate.relative_to(WEBUI_DIR)
+    except ValueError:
+        return None
+    return candidate if candidate.is_file() else None
 
 
 async def resolve_base_url() -> str:
@@ -71,6 +93,13 @@ async def inject_remote_wda_script(response: Response) -> Response:
 @router.get("/demo/{path:path}")
 @router.get("/harmony/{path:path}")
 async def proxy_html(request: Request):
+    if use_local_ui:
+        index_file = WEBUI_DIR / "index.html"
+        if index_file.is_file():
+            response = Response(content=index_file.read_bytes(), media_type="text/html")
+            response.headers["Cache-Control"] = "no-store"
+            return await inject_remote_wda_script(response)
+
     cache = HTTPCache(cache_dir, base_url, key='homepage')
     response = await cache.proxy_request(request, update_cache=True)
     return await inject_remote_wda_script(response)
@@ -78,6 +107,13 @@ async def proxy_html(request: Request):
 @router.get("/assets/{path:path}")
 @router.get('/favicon.ico')
 async def proxy_assets(request: Request, path: str = ""):
+    if use_local_ui:
+        local_file = local_webui_file(request.url.path)
+        if local_file is None:
+            raise HTTPException(status_code=404, detail="Not Found")
+        media_type = LOCAL_ASSET_MEDIA_TYPES.get(local_file.suffix.lower())
+        return FileResponse(local_file, media_type=media_type)
+
     upstream_base_url = await resolve_base_url()
     target_url = f"{upstream_base_url}{request.url.path}"
     cache = HTTPCache(cache_dir, target_url)

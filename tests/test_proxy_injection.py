@@ -2,6 +2,7 @@ import asyncio
 from unittest.mock import AsyncMock, patch
 
 import httpx
+import pytest
 from fastapi import Request
 from fastapi.responses import Response
 from fastapi.testclient import TestClient
@@ -11,6 +12,69 @@ from uiautodev.router import proxy
 
 
 client = TestClient(app)
+
+
+@pytest.fixture(autouse=True)
+def force_remote_ui(monkeypatch):
+    monkeypatch.setattr(proxy, "use_local_ui", False)
+    monkeypatch.setattr(proxy, "_resolved_base_url", None, raising=False)
+
+
+def test_local_ui_serves_bundled_index(monkeypatch):
+    monkeypatch.setattr(proxy, "use_local_ui", True)
+
+    with patch(
+        "uiautodev.router.proxy.HTTPCache.proxy_request",
+        new=AsyncMock(),
+    ) as proxy_request:
+        response = client.get("/android/10.209.201.151:5555")
+
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-store"
+    assert "<title>UIAuto.DEV</title>" in response.text
+    assert 'src="/assets/index-b593d606.js"' in response.text
+    assert '<script src="/static/remote_wda_tab.js?v=5"></script>' in response.text
+    proxy_request.assert_not_called()
+
+
+def test_bundled_ui_has_no_remote_frontend_dependencies():
+    index = (proxy.WEBUI_DIR / "index.html").read_text()
+    javascript = (proxy.WEBUI_DIR / "assets/index-b593d606.js").read_text()
+    stylesheet = (proxy.WEBUI_DIR / "assets/index-c1d7a6f2.css").read_text()
+
+    for content in (index, javascript, stylesheet):
+        assert "web.uiauto.dev" not in content
+        assert "api.uiauto.dev" not in content
+        assert "hm.baidu.com" not in content
+
+
+def test_local_ui_serves_bundled_assets(monkeypatch):
+    monkeypatch.setattr(proxy, "use_local_ui", True)
+
+    js = client.get("/assets/index-b593d606.js")
+    font = client.get("/assets/Inter-roman.var-17fe38ab.woff2")
+    favicon = client.get("/favicon.ico")
+
+    assert js.status_code == 200
+    assert js.headers["content-type"].startswith("text/javascript")
+    assert len(js.content) == (proxy.WEBUI_DIR / "assets/index-b593d606.js").stat().st_size
+    assert font.status_code == 200
+    assert font.headers["content-type"] == "font/woff2"
+    assert favicon.status_code == 200
+    assert favicon.headers["content-type"] == "image/x-icon"
+
+
+def test_local_ui_missing_asset_does_not_proxy(monkeypatch):
+    monkeypatch.setattr(proxy, "use_local_ui", True)
+
+    with patch(
+        "uiautodev.router.proxy.HTTPCache.proxy_request",
+        new=AsyncMock(),
+    ) as proxy_request:
+        response = client.get("/assets/missing.js")
+
+    assert response.status_code == 404
+    proxy_request.assert_not_called()
 
 
 def test_static_remote_wda_script_served():

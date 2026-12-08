@@ -50,8 +50,8 @@ HTTP endpoint, without connecting the device to this computer over USB.
 - WebDriverAgent is running on the iOS device.
 - The computer can reach the device's WDA address, for example
   `http://10.209.28.186:8100`.
-- Start `uiautodev` on its default port, `20242`. The hosted inspector currently
-  uses this port when detecting the local client.
+- Start `uiautodev` on its default port, `20242`. The inspector uses this port
+  when detecting the local client.
 
 ```bash
 uiauto.dev server --port 20242
@@ -96,20 +96,26 @@ A successful response resembles:
 export UIAUTODEV_USE_ADB_DRIVER=1
 ```
 
-# Offline mode
+# Web UI
 
-Start with
+The inspector frontend is bundled in the Python package and served locally. It
+does not require an internet connection.
 
 ```sh
-uiautodev server --offline
-
-# Specify server url (optional)
-uiautodev server --offline --server-url https://uiauto.dev
+uiautodev server --port 20242
 ```
 
-Visit <http://localhost:20242> once, and then disconnecting from the internet will not affect usage.
+To use the hosted frontend instead, opt in explicitly:
 
-> All frontend resources will be saved to cache/ dir.
+```sh
+uiautodev server --remote-ui --server-url https://web.uiauto.dev
+```
+
+The hosted frontend can be cached after one online visit for later offline use:
+
+```sh
+uiautodev server --remote-ui --offline
+```
 
 # DEVELOP
 

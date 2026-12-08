@@ -151,8 +151,9 @@ def pip_install(package: str):
 @click.option("-f", "--force", is_flag=True, default=False, help="shutdown already running server")
 @click.option("-s", "--no-browser", is_flag=True, default=False, help="silent mode, do not open browser")
 @click.option("--offline", is_flag=True, default=False, help="offline mode, do not use internet")
+@click.option("--remote-ui", is_flag=True, default=False, help="use the frontend from --server-url instead of the bundled web UI")
 @click.option("--server-url", default="https://web.uiauto.dev", help="uiauto.dev server url", show_default=True)
-def server(port: int, host: str, reload: bool, force: bool, no_browser: bool, offline: bool, server_url: str):
+def server(port: int, host: str, reload: bool, force: bool, no_browser: bool, offline: bool, remote_ui: bool, server_url: str):
     click.echo(f"uiautodev version: {__version__}")
     if force:
         try:
@@ -167,6 +168,7 @@ def server(port: int, host: str, reload: bool, force: bool, no_browser: bool, of
     server_url = server_url.rstrip('/')
     from uiautodev.router import proxy
     proxy.base_url = server_url
+    proxy.use_local_ui = not remote_ui
 
     if offline:
         proxy.cache_dir.mkdir(parents=True, exist_ok=True)
