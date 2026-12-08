@@ -14,7 +14,7 @@ from starlette.background import BackgroundTask
 logger = logging.getLogger(__name__)
 router = APIRouter()
 cache_dir = Path("./cache")
-base_url = 'https://uiauto.dev'
+base_url = 'https://web.uiauto.dev'
 _resolved_base_url: Optional[str] = None
 REMOTE_WDA_SCRIPT = '<script src="/static/remote_wda_tab.js?v=5"></script>'
 
